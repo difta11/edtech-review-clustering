@@ -13,5 +13,5 @@ showWidgetBorder = true
 font = "Geist:https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap, sans-serif"
 headingFontSizes = ["1.75rem", "1.4rem", "1.1rem"]
 headingFontWeights = [700, 700, 600]
-metricValueFontSize = "1.9rem"
+metricValueFontSize = "1.6rem"
 metricValueFontWeight = 700

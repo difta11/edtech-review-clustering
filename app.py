@@ -25,6 +25,7 @@ COLORS = {
 EXTRA_COLORS = ["#e87ba4", "#17b3c4", "#8a5a2b", "#b0488f", "#9bbf30", "#1f3a5f"]
 ALL = "Semua cluster"
 K_FINAL, K_MIN, K_MAX = FINAL["k"], 2, 12
+K_BEST = 3      # peringkat terbaik Skenario 4; pembanding di kartu metrik
 EXAMPLES = {
     "Belajar bahasa": "This app helps me learn Japanese and Spanish every day, the lessons are short and easy",
     "Langganan": "The new energy system ruined it, I can't finish one lesson without paying for a subscription",
@@ -33,7 +34,16 @@ EXAMPLES = {
 }
 
 st.set_page_config(page_title="Clustering Ulasan EdTech", page_icon="📚", layout="wide")
-st.html("<style>.stMainBlockContainer {padding-top: 5rem}</style>")
+st.html("""<style>
+.stMainBlockContainer {padding-top: 5rem}
+/* Kartu metrik ringkas: angka di kiri, grafik kecil di kanan. */
+[data-testid="stMetric"]:has([data-testid="stMetricChart"]) {display: flex; align-items: center}
+[data-testid="stMetric"]:has([data-testid="stMetricChart"]) > div:first-child {flex: none; padding: .7rem .9rem}
+[data-testid="stMetric"]:has([data-testid="stMetricChart"]) > div:last-child {flex: 1; min-width: 0; padding-right: .9rem}
+[data-testid="stMetricChart"] {margin: 0 !important; width: 100%}
+/* Batang ukuran cluster dapat diklik. */
+.st-key-size_card .nsewdrag {cursor: pointer !important}
+</style>""")
 
 
 @st.cache_resource(show_spinner="Memuat model...")
@@ -86,9 +96,9 @@ def bar(values, labels, fmt=".1f", height=300, color=ACCENT):
     return fig
 
 
-def card(title, caption=None):
+def card(title, caption=None, key=None):
     """Kartu bento: kotak membulat dengan judul dan keterangan singkat."""
-    box = st.container(border=True, height="stretch")
+    box = st.container(border=True, height="stretch", key=key)
     box.subheader(title, anchor=False)
     if caption:
         box.caption(caption)
@@ -112,6 +122,14 @@ def read_upload(file):
         return pd.read_csv(file, encoding="latin-1")
 
 
+def k_slider():
+    """Slider k. Nilainya disalin ke state tersendiri agar bertahan saat pindah halaman."""
+    st.session_state["k_widget"] = st.session_state["k"]
+    st.slider("**Jumlah cluster (k)**", K_MIN, K_MAX, key="k_widget",
+              on_change=lambda: st.session_state.update(k=st.session_state["k_widget"]),
+              help="Semua halaman langsung dihitung ulang dengan K-Means memakai nilai ini.")
+
+
 def kpi_cards():
     """Metrik Skenario 4 pada k terpilih; grafik kecil menunjukkan nilainya untuk semua k."""
     table = read("s4_jumlah_cluster.csv").set_index("Kode").loc[K_MIN:K_MAX]
@@ -126,13 +144,13 @@ def kpi_cards():
          "Porsi ulasan di cluster terbesar. Di atas 50% berarti data gagal dipisahkan."),
     ]
     for col, (label, name, fmt, kind, better, info) in zip(st.columns(4), cards):
-        value, final = table.loc[k, name], table.loc[K_FINAL, name]
-        diff = round(value - final, 1 if "%" in name else 3)
-        delta = "model akhir" if k == K_FINAL else f"{diff:+.1f}" if "%" in name else f"{diff:+.3f}"
+        value, best = table.loc[k, name], table.loc[K_BEST, name]
+        diff = round(value - best, 1 if "%" in name else 3)
+        delta = "pembanding" if k == K_BEST else f"{diff:+.1f}" if "%" in name else f"{diff:+.3f}"
         col.metric(label, fmt.format(value), delta, delta_color=better if diff else "off",
                    delta_arrow="auto" if diff else "off", help=info, border=True, height="stretch",
                    chart_data=table[name].round(3).tolist(), chart_type=kind,
-                   delta_description=None if k == K_FINAL else f"vs k = {K_FINAL}")
+                   delta_description=None if k == K_BEST else f"vs k = {K_BEST}")
 
 
 def page_overview():
@@ -140,19 +158,26 @@ def page_overview():
     reviews = read("hasil_clustering.csv").assign(
         nama_cluster=[names[c] for c in model["kmeans"].labels_])
     apps = sorted(reviews["app"].unique())
-    with st.container(border=True):
-        a, b = st.columns(2)
-        chosen = a.pills("Aplikasi", apps, selection_mode="multi", default=apps)
-        focus = b.selectbox("Sorot cluster", [ALL, *names.values()])
+    left, right = st.columns([1.45, 1])
+    map_card = left.container(border=True, height="stretch")
+    head, controls = map_card.columns([1, 1.15], gap="medium")
+    head.subheader("Peta ulasan", anchor=False)
+    head.caption("Satu titik adalah satu ulasan. Posisi titik tetap, warnanya mengikuti cluster.")
+    with controls:
+        chosen = st.pills("Aplikasi", apps, selection_mode="multi", default=apps, label_visibility="collapsed")
+        k_slider()
     view = reviews[reviews["app"].isin(chosen)]
     if view.empty:
-        st.info("Pilih minimal satu aplikasi.")
+        map_card.info("Pilih minimal satu aplikasi.")
         return
     counts = view["nama_cluster"].value_counts()
+    # Cluster yang batangnya diklik; dibaca dari state karena peta digambar sebelum grafik batang.
+    size_key = f"size_{k}"
+    picked = st.session_state.get(size_key, {}).get("selection", {}).get("points", [])
+    focus = picked[0]["y"] if picked and picked[0]["y"] in counts.index else ALL
     shown = {n: c if focus in (ALL, n) else "#dcdce4" for n, c in colors.items()}
 
-    left, right = st.columns([1.45, 1])
-    with left, card("Peta ulasan", "Satu titik adalah satu ulasan. Posisi titik tetap, warnanya mengikuti cluster."):
+    with map_card:
         fig = px.scatter(view.assign(ulasan=view["content"].str.slice(0, 90)), x="x", y="y",
                          color="nama_cluster", color_discrete_map=shown, render_mode="webgl",
                          # cluster yang disorot digambar terakhir agar tidak tertutup
@@ -162,9 +187,12 @@ def page_overview():
         fig.update_layout(height=460, margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
                           xaxis=dict(visible=False), yaxis=dict(visible=False))
         st.plotly_chart(fig, width="stretch")
-    with right, card("Ukuran cluster", "Jumlah ulasan. Warna batang sama dengan warna titik di peta."):
-        st.plotly_chart(bar(counts.values, counts.index, ".0f", 460, [shown[n] for n in counts.index]),
-                        width="stretch")
+    with right, card("Ukuran cluster", "Klik batang untuk menyorot cluster itu, klik lagi untuk membatalkan.", "size_card"):
+        # Warna batang tidak diubah saat disorot; Plotly sendiri yang meredupkan batang lain.
+        fig = bar(counts.values, counts.index, ".0f", 460, [colors[n] for n in counts.index])
+        fig.update_layout(hovermode="y")      # satu baris penuh dapat diklik, bukan hanya batangnya
+        st.plotly_chart(fig, width="stretch", key=size_key, on_select="rerun", selection_mode="points",
+                        config={"displayModeBar": False})
 
     with card("Daftar cluster", "Isi tiap cluster untuk aplikasi yang dipilih"):
         rows = []
@@ -297,20 +325,19 @@ page = st.navigation([
     st.Page(page_eval, title="Hasil evaluasi", icon=":material/monitoring:", url_path="evaluasi"),
 ], position="top")
 
-# Judul dan slider k berada di luar halaman sehingga nilainya bertahan saat pindah halaman.
-title_col, k_col = st.columns([1.3, 1])
-with k_col.container(border=True):
-    st.session_state.setdefault("k", K_FINAL)
-    k = st.slider("**Jumlah cluster (k)**", K_MIN, K_MAX, key="k",
-                  help="Semua halaman langsung dihitung ulang dengan K-Means memakai nilai ini.")
-    st.button(f"Kembali ke model akhir (k = {K_FINAL})", disabled=k == K_FINAL, icon=":material/restart_alt:",
-              on_click=lambda: st.session_state.update(k=K_FINAL))
+st.session_state.setdefault("k", K_FINAL)
+k = st.session_state["k"]
+# Di halaman jelajah, slider berada di kartu peta; di halaman lain berada di samping judul.
+if page.url_path:
+    title_col, k_col = st.columns([1.3, 1])
+    with k_col.container(border=True):
+        k_slider()
+else:
+    title_col = st.container()
 with title_col:
     st.title("Clustering Ulasan Aplikasi EdTech", anchor=False)
     st.write("Mengelompokkan ulasan Duolingo, Khan Academy, dan Kahoot menurut temanya "
-             f"dengan word embedding PPMI-SVD dan K-Means (k = {k}).")
-    st.caption("Nama tema ditulis manual setelah membaca isi tiap cluster." if k == K_FINAL
-               else f"Nama cluster dibuat otomatis dari tiga kata kunci teratas; k = {K_FINAL} memakai nama manual.")
+             "dengan word embedding PPMI-SVD dan K-Means.")
 
 model = get_model_k(k)
 names = model["names"]

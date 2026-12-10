@@ -1,0 +1,7 @@
+Tahap,Jumlah ulasan
+Data mentah,15000
+Hapus reviewId duplikat,15000
+Hapus teks tanpa huruf Latin,14659
+Hapus teks duplikat,11315
+Hapus ulasan non-Inggris,10451
+Hapus ulasan < 3 kata bermakna,6341

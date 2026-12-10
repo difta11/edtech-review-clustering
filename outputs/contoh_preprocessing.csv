@@ -1,0 +1,6 @@
+Kode,Tahap,Hasil
+P1,Case folding + cleaning,ive been loving this app it helps me learning languages but the ads are soo annoying
+P2,P1 + stopword removal,loving helps learning languages ads soo annoying
+P3,P2 + stemming (Snowball),love help learn languag ad soo annoy
+P4,P2 + lemmatization (WordNet),love help learn language ads soo annoy
+P5,P4 + domain stopword (pujian generik),help learn language ads soo annoy

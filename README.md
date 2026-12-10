@@ -1,0 +1,38 @@
+# Clustering Ulasan Aplikasi EdTech
+
+Final Project Text Mining. Mengelompokkan ulasan Google Play untuk Duolingo, Khan Academy, dan Kahoot ke enam tema, lengkap dengan prototipe Streamlit.
+
+**Model akhir:** stopword removal → word embedding PPMI-SVD (100 dimensi) → K-Means (k = 6)
+
+## Menjalankan prototipe
+
+Gunakan Python 3.11 atau lebih baru.
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m streamlit run app.py
+```
+
+Di macOS/Linux, ganti `.venv\Scripts\python` dengan `.venv/bin/python`.
+
+Fitur: uji satu ulasan, unggah CSV/XLSX/TXT, jelajah cluster, dan hasil evaluasi. Teks masukan sebaiknya berbahasa Inggris.
+
+## Menjalankan ulang eksperimen
+
+Buka `Skenario_Pengujian.ipynb` dan jalankan semua sel (sekitar 5 menit). Model di `models/` dan seluruh tabel serta gambar di `outputs/` akan dibuat ulang.
+
+## Struktur dan pembagian tugas
+
+| Penanggung jawab | Tahapan | Kode | Skenario |
+|---|---|---|---|
+| [Nama Anggota 1] | Data dan preprocessing | `src/data.py`, `src/preprocessing.py` | S1: variasi preprocessing |
+| [Nama Anggota 2] | Representasi teks dan Streamlit | `src/features.py`, `app.py` | S2: metode ekstraksi fitur |
+| [Nama Anggota 3] | Pemodelan | `src/modeling.py`, `src/pipeline.py` | S3: perbandingan algoritma |
+| [Nama Anggota 4] | Evaluasi dan analisis | `src/evaluation.py` | S4: jumlah cluster (k) |
+
+`EdTech_Text_Clustering_Topic_Modeling.ipynb` adalah eksplorasi awal yang dipakai sebagai konfigurasi pembanding.
+
+## Dataset
+
+[Education Review Duolingo, Khan Academy Kahoot](https://www.kaggle.com/datasets/araraltawil/educationreview-games) (Kaggle, lisensi MIT), 15.000 ulasan.

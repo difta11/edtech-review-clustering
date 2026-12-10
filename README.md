@@ -16,7 +16,7 @@ python -m venv .venv
 
 Di macOS/Linux, ganti `.venv\Scripts\python` dengan `.venv/bin/python`.
 
-Fitur: uji satu ulasan, unggah CSV/XLSX/TXT, jelajah cluster, dan hasil evaluasi. Teks masukan sebaiknya berbahasa Inggris.
+Fitur: slider jumlah cluster (k = 2 sampai 12) yang langsung memperbarui semua tab, uji satu ulasan, unggah CSV/XLSX/TXT, jelajah cluster, dan hasil evaluasi. Teks masukan sebaiknya berbahasa Inggris.
 
 ## Menjalankan ulang eksperimen
 

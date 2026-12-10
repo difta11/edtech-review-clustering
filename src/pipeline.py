@@ -68,13 +68,38 @@ def load_model():
         return bundle
 
 
+def with_k(bundle, X, scorer, k):
+    """Model dengan jumlah cluster lain; preprocessing dan embedding tetap memakai `bundle`.
+
+    X dan scorer berasal dari korpus latih. Cluster diberi nama otomatis dari tiga kata
+    kunci teratas dan diurutkan dari yang terbesar. k model akhir dikembalikan apa adanya.
+    """
+    if k == bundle["config"]["k"]:
+        return bundle
+    kmeans = KMeans(k, n_init=10, random_state=RANDOM_STATE).fit(X)
+    top_terms = scorer.top_terms(kmeans.labels_, top_n=15)
+    by_size = np.bincount(kmeans.labels_, minlength=k).argsort()[::-1]
+    names = {c: f"C{i}: " + ", ".join(top_terms[c][:3]) for i, c in enumerate(by_size, 1)}
+    return {**bundle, "config": {**bundle["config"], "k": k}, "kmeans": kmeans,
+            "top_terms": top_terms, "names": names}
+
+
+def encode(bundle, texts):
+    """Teks hasil preprocessing dan vektornya (tidak bergantung pada k)."""
+    cleaned = [preprocess(t, bundle["config"]["variant"]) for t in texts]
+    return cleaned, np.asarray(bundle["vectorizer"].transform(cleaned))
+
+
 def predict(bundle, texts):
     """Cluster dan cosine similarity ke tiap centroid untuk daftar teks."""
-    cleaned = [preprocess(t, bundle["config"]["variant"]) for t in texts]
-    X = np.asarray(bundle["vectorizer"].transform(cleaned))
+    return assign(bundle, *encode(bundle, texts))
+
+
+def assign(bundle, cleaned, X):
+    """Seperti predict, untuk teks yang sudah melalui encode."""
     centers = bundle["kmeans"].cluster_centers_
     known = np.linalg.norm(X, axis=1) > 0            # minimal satu kata dikenal model
-    labels = np.full(len(texts), -1)
+    labels = np.full(len(cleaned), -1)
     if known.any():
         labels[known] = bundle["kmeans"].predict(X[known])
     sims = X @ (centers / np.linalg.norm(centers, axis=1, keepdims=True)).T

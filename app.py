@@ -16,7 +16,6 @@ ACCENT = "#5b5bd6"
 COLORS = ["#e34948", "#1baf7a", "#2a78d6", "#eda100", "#4a3aa7", "#008300",
           "#e87ba4", "#17b3c4", "#8a5a2b", "#b0488f", "#9bbf30", "#1f3a5f"]
 ALL = "Semua cluster"
-REPRESENTATION_COLORS = {"TF-IDF + SVD": "#8a8a99", "Word embedding": "#eda100", "Semantic embedding": ACCENT}
 K_FINAL, K_MIN, K_MAX = FINAL["k"], 2, 12
 METRICS = {
     "Silhouette": ("Silhouette", "Makin besar makin baik"),
@@ -73,6 +72,18 @@ def get_model_k(k):
 @st.cache_data(show_spinner="Memproses teks...", max_entries=10)
 def encode_cached(texts):
     return encode(get_model(), texts)
+
+
+@st.cache_resource(max_entries=1, show_spinner=False)
+def reset_cache(version):
+    """Cache Streamlit tidak tahu bila kode di src/ atau model berubah, jadi dikosongkan tiap versi baru."""
+    for cached in (get_model, get_corpus, get_model_k):
+        cached.clear()
+    st.cache_data.clear()
+    return version
+
+
+reset_cache(tuple(f.stat().st_mtime_ns for d in ("src", "models", "outputs") for f in sorted((ROOT / d).glob("*.*"))))
 
 
 def draw_clouds(scorer, members, palette, width, height):
@@ -389,65 +400,16 @@ def metric_line(table, metric, chosen):
     return fig
 
 
-def compare_line(table, metric, k_chosen):
-    """Satu metrik untuk tiga representasi; titik besar menandai k terpilih."""
-    fmt = ".1f" if metric in ("Cluster terbesar (%)", "Calinski-Harabasz") else ".3f"
-    fig = go.Figure()
-    for name, color in REPRESENTATION_COLORS.items():
-        part = table[table["Representasi"] == name]
-        fig.add_scatter(x=part["k"], y=part[metric], name=name, mode="lines+markers", line=dict(color=color, width=2),
-                        marker=dict(size=[14 if v == k_chosen else 7 for v in part["k"]], color=color, opacity=1,
-                                    line=dict(color="white", width=1)),
-                        hovertemplate=name + ", k = %{x}: %{y:" + fmt + "}<extra></extra>")
-    if "%" in metric:
-        fig.add_hline(y=50, line_dash="dot", line_color="#8a8a99", annotation_text="batas 50%",
-                      annotation_position="top right")
-    fig.update_layout(height=270, margin=dict(l=0, r=8, t=8, b=0), yaxis=dict(gridcolor="#ececf2"),
-                      xaxis=dict(showgrid=False, dtick=1, title="Jumlah cluster (k)"),
-                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0))
-    return fig
-
-
-def sentiment_comparison():
-    """Strategi bertingkat: ulasan dipisah menurut rating, lalu tiap kelompok dikelompokkan lagi."""
-    st.write("Ulasan dipisah dulu menurut rating, lalu tiap kelompok dikelompokkan lagi dengan K-Means. Di sini semantic "
-             "embedding (all-MiniLM-L6-v2) dibandingkan dengan TF-IDF + SVD dan word embedding.")
-    groups = {"Negatif": "Negatif (rating 1–2)", "Netral": "Netral (rating 3)", "Positif": "Positif (rating 4–5)"}
-    group = st.segmented_control("Kelompok", list(groups), format_func=groups.get, default="Negatif", required=True,
-                                 label_visibility="collapsed")
-    table = read("strategi_rating_metrik.csv").query("Kelompok == @group")
-    k_chosen = int(table.loc[table["k terpilih"], "k"].iloc[0])
-    st.caption(f"Titik besar menandai k = {k_chosen}, yaitu k dengan peringkat terbaik untuk semantic embedding. Ruang fitur "
-               "tiap representasi berbeda, jadi hanya porsi cluster terbesar yang dapat dibandingkan langsung.")
-    items = list(METRICS.items())
-    for pair in (items[:2], items[2:]):
-        for col, (metric, (title, info)) in zip(st.columns(2), pair):
-            with col, card(title, info):
-                st.plotly_chart(compare_line(table, metric, k_chosen), width="stretch", key=f"{group}_{metric}",
-                                config={"displayModeBar": False})
-    with card(f"Nilai pada k = {k_chosen}"):
-        st.dataframe(table.loc[table["k"] == k_chosen, ["Representasi", *METRICS]], width="stretch", hide_index=True,
-                     height="content", column_config=METRIC_COLUMNS)
-    with card(f"Cluster semantic embedding pada kelompok {group.lower()}"):
-        names = read("strategi_rating_cluster.csv").query("kelompok == @group")["nama_cluster"].value_counts()
-        st.plotly_chart(bar(names.values, names.index, ".0f", 200), width="stretch", key=f"size_{group}",
-                        config={"displayModeBar": False})
-
-
 def page_eval():
     scenarios = {
         "Preprocessing": (1, FINAL["variant"], "P4 unggul di Silhouette, DBI, dan Calinski–Harabasz di antara varian yang lolos batas 50%. Model akhir memakai P2, yang dipilih berdasarkan koherensi kata kunci (NPMI)."),
-        "Ekstraksi fitur": (2, FINAL["feature"], "Word embedding (F5) paling merata dan Calinski–Harabasz-nya tertinggi. Ruang fitur tiap metode berbeda, jadi hanya porsi cluster terbesar yang dapat dibandingkan langsung."),
+        "Ekstraksi fitur": (2, FINAL["feature"], "TF-IDF + SVD (F4) unggul di Silhouette, semantic embedding (F6) di DBI dan Calinski–Harabasz, dan word embedding (F5) paling merata. Ruang fitur tiap metode berbeda, jadi hanya porsi cluster terbesar yang dapat dibandingkan langsung. Model akhir memakai F5, yang kata kuncinya paling koheren (NPMI 0,147, sedangkan F6 0,106)."),
         "Algoritma": (3, FINAL["algorithm"], "K-Means (A1) terbaik pada keempat metrik."),
         "Jumlah cluster": (4, str(K_FINAL), "Di antara k yang lolos batas 50%, k = 3 unggul di Silhouette dan Calinski–Harabasz, dan berada di urutan kedua pada DBI setelah k = 4. Rata-rata peringkatnya terbaik (1,33, sedangkan k = 4 2,33), jadi model akhir memakai k = 3."),
     }
     data = read("metrik_internal.csv")
     # on_change membuat hanya tab yang terbuka yang digambar.
-    *tabs, sentiment_tab = st.tabs([*scenarios, "Per sentimen"], on_change="rerun")
-    if sentiment_tab.open:
-        with sentiment_tab:
-            sentiment_comparison()
-    for tab, (number_, chosen, note) in zip(tabs, scenarios.values()):
+    for tab, (number_, chosen, note) in zip(st.tabs(list(scenarios), on_change="rerun"), scenarios.values()):
         if not tab.open:
             continue
         table = data[data["Skenario"] == number_].drop(columns="Skenario")

@@ -1,7 +1,8 @@
 """Tahap representasi teks (Skenario 2).
 
   F1 BoW unigram           F2 TF-IDF unigram        F3 TF-IDF unigram + bigram
-  F4 F3 + LSA              F5 word embedding (PPMI-SVD) dirata-rata berbobot IDF
+  F4 F3 + SVD (LSA)        F5 word embedding (PPMI-SVD) dirata-rata berbobot IDF
+  F6 semantic embedding (MiniLM), masukannya teks ulasan asli
 """
 import numpy as np
 from scipy import sparse
@@ -16,8 +17,9 @@ FEATURES = {
     "F1": "BoW (unigram)",
     "F2": "TF-IDF (unigram)",
     "F3": "TF-IDF (unigram + bigram)",
-    "F4": "TF-IDF (uni+bigram) + LSA",
+    "F4": "TF-IDF (uni+bigram) + SVD",
     "F5": "Word embedding (PPMI-SVD)",
+    "F6": "Semantic embedding (MiniLM)",
 }
 _VEC = dict(min_df=5, max_df=0.5, token_pattern=r"(?u)\b\w\w+\b")
 
@@ -54,6 +56,17 @@ class WordEmbeddingVectorizer(BaseEstimator, TransformerMixin):
         return normalize(self.tfidf_.transform(texts) @ self.word_vectors_)
 
 
+class SemanticVectorizer(BaseEstimator, TransformerMixin):
+    """Vektor kalimat all-MiniLM-L6-v2. Perlu paket onnxruntime dan tokenizers."""
+
+    def fit(self, texts, y=None):
+        return self
+
+    def transform(self, texts):
+        from .semantic import semantic_encode            # dimuat hanya bila F6 dipakai
+        return semantic_encode(texts)
+
+
 def build_vectorizer(feature, dim=100):
     if feature == "F1":
         return Pipeline([("bow", CountVectorizer(**_VEC)), ("norm", Normalizer())])
@@ -68,4 +81,6 @@ def build_vectorizer(feature, dim=100):
                          ("norm", Normalizer())])
     if feature == "F5":
         return WordEmbeddingVectorizer(dim=dim)
+    if feature == "F6":
+        return SemanticVectorizer()
     raise ValueError(f"Representasi tidak dikenal: {feature}")

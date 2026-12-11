@@ -2,7 +2,7 @@
 
 Menghitung ulang cluster dengan konfigurasi yang sama seperti notebook, lalu menyimpan
 Silhouette, Davies-Bouldin, Calinski-Harabasz, dan porsi cluster terbesar.
-Jalankan: python -m src.internal_metrics
+Jalankan: python -m src.internal_metrics (perlu paket onnxruntime dan tokenizers untuk F6)
 """
 import numpy as np
 import pandas as pd
@@ -30,7 +30,8 @@ def main():
     rows, vectors = [], {}
     for scenario, code, name, variant, feature, algorithm, k in runs:
         if (variant, feature) not in vectors:
-            vectors[variant, feature] = build_vectorizer(feature).fit_transform(texts[variant])
+            vectors[variant, feature] = build_vectorizer(feature).fit_transform(
+                corpus["content"] if feature == "F6" else texts[variant])   # F6 membaca teks asli
         X = vectors[variant, feature]
         labels = fit_labels(algorithm, k, X, texts[variant])
         dense = X.toarray() if sparse.issparse(X) else np.asarray(X)

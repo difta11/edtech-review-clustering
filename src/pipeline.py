@@ -15,14 +15,17 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_PATH = ROOT / "educational_app_reviews.csv"
 MODEL_PATH = ROOT / "models" / "cluster_model.joblib"
 
-FINAL = {"variant": "P2", "feature": "F5", "algorithm": "A1", "k": 3}
+FINAL = {"variant": "P5", "feature": "F5", "algorithm": "A1", "k": 4}
+# Nama tema model akhir, dikenali dari kata kunci teratas cluster. k lain memakai nama otomatis.
+FINAL_NAMES = {"time": "User Complaints", "free": "Learning Accessibility",
+               "learn": "Language Learning", "game": "Gamification"}
 UNASSIGNED = "Tidak dapat dikelompokkan"
 
 
-def name_clusters(labels, top_terms):
-    """Nama otomatis: C1 untuk cluster terbesar dan seterusnya, diikuti tiga kata kunci teratas."""
+def name_clusters(labels, top_terms, titles={}):
+    """C1 untuk cluster terbesar dan seterusnya, diikuti nama di `titles` atau tiga kata kunci teratas."""
     by_size = np.bincount(labels, minlength=len(top_terms)).argsort()[::-1]
-    return {int(c): f"C{i}: " + ", ".join(top_terms[c][:3]) for i, c in enumerate(by_size, 1)}
+    return {int(c): f"C{i}: " + titles.get(top_terms[c][0], ", ".join(top_terms[c][:3])) for i, c in enumerate(by_size, 1)}
 
 
 def train(corpus):
@@ -35,7 +38,7 @@ def train(corpus):
     kmeans = KMeans(FINAL["k"], n_init=10, random_state=RANDOM_STATE).fit(X)
     top_terms = TermScorer(reference).top_terms(kmeans.labels_, top_n=15)
     bundle = {"config": FINAL, "vectorizer": vectorizer, "kmeans": kmeans,
-              "top_terms": top_terms, "names": name_clusters(kmeans.labels_, top_terms)}
+              "top_terms": top_terms, "names": name_clusters(kmeans.labels_, top_terms, FINAL_NAMES)}
     return bundle, kmeans.labels_, X
 
 

@@ -12,22 +12,23 @@ from src.preprocessing import preprocess
 
 OUT = ROOT / "outputs"
 ACCENT = "#5b5bd6"
-# Tiga warna pertama untuk cluster model akhir (C1 sampai C3), sisanya untuk cluster tambahan.
+# Empat warna pertama untuk cluster model akhir, sisanya untuk cluster tambahan.
 COLORS = ["#e34948", "#1baf7a", "#2a78d6", "#eda100", "#4a3aa7", "#008300",
           "#e87ba4", "#17b3c4", "#8a5a2b", "#b0488f", "#9bbf30", "#1f3a5f"]
 ALL = "Semua cluster"
 K_FINAL, K_MIN, K_MAX = FINAL["k"], 2, 12
 METRICS = {
-    "Silhouette": ("Silhouette", "Makin besar makin baik"),
-    "Davies-Bouldin": ("Davies–Bouldin Index (DBI)", "Makin kecil makin baik"),
-    "Calinski-Harabasz": ("Calinski–Harabasz Index", "Makin besar makin baik"),
-    "Cluster terbesar (%)": ("Cluster terbesar (%)", "Di atas 50% berarti data gagal dipisahkan"),
+    "Silhouette": ("Silhouette", "Metrik utama, makin besar makin baik"),
+    "Davies-Bouldin": ("Davies–Bouldin Index (DBI)", "Metrik utama, makin kecil makin baik"),
+    "Calinski-Harabasz": ("Calinski–Harabasz Index", "Metrik pendukung, makin besar makin baik"),
+    "Cluster terbesar (%)": ("Cluster terbesar (%)", "Diagnostik, tidak ikut dinilai"),
 }
 METRIC_COLUMNS = {
     "Silhouette": st.column_config.NumberColumn(format="%.3f"),
     "Davies-Bouldin": st.column_config.NumberColumn("DBI", format="%.3f"),
     "Calinski-Harabasz": st.column_config.NumberColumn("Calinski–Harabasz", format="%.1f"),
     "Cluster terbesar (%)": st.column_config.NumberColumn(format="%.1f"),
+    "Skor": st.column_config.NumberColumn(format="%.2f"),
 }
 EXAMPLES = {
     "Belajar bahasa": "This app helps me learn Japanese and Spanish every day, the lessons are short and easy",
@@ -172,7 +173,7 @@ def kpi_cards():
         ("Silhouette", "Silhouette", "{:.3f}", "bar", "normal",
          "Seberapa terpisah antarcluster. Makin besar makin baik."),
         ("Cluster terbesar", "Cluster terbesar (%)", "{:.1f}%", "bar", "off",
-         "Porsi ulasan di cluster terbesar. Di atas 50% berarti data gagal dipisahkan."),
+         "Porsi ulasan di cluster terbesar. Makin kecil, makin merata pembagiannya."),
     ]
     for col, (label, name, fmt, kind, better, info) in zip(st.columns(4), cards):
         value, best = table.loc[k, name], table.loc[K_FINAL, name]
@@ -184,9 +185,9 @@ def kpi_cards():
                    delta_description=None if k == K_FINAL else f"vs k = {K_FINAL}")
 
 
-def bubble(points, ratings, share=0.6):
-    """Permukaan elipsoid satu cluster. Mendatar melingkupi `share` titik terdekat dari pusatnya,
-    tegak mengikuti rata-rata dan simpangan baku rating."""
+def bubble(points, ratings=None, share=0.6):
+    """Permukaan elipsoid satu cluster yang melingkupi `share` titik terdekat dari pusatnya. Bila
+    `ratings` diisi, titiknya 2D dan arah tegak mengikuti rata-rata dan simpangan baku rating."""
     spread = lambda c, cov: np.einsum("ij,jk,ik->i", points - c, np.linalg.inv(cov), points - c)
     center, cov = np.median(points, axis=0), np.cov(points.T)
     for _ in range(3):      # titik pencilan disisihkan agar gelembung tidak melebar
@@ -195,44 +196,64 @@ def bubble(points, ratings, share=0.6):
         center, cov = core.mean(0), np.cov(core.T)
     axes = np.linalg.cholesky(cov) * np.sqrt(np.quantile(spread(center, cov), share))
     u, v = np.meshgrid(np.linspace(0, 2 * np.pi, 33), np.linspace(0, np.pi, 17))
-    flat = axes @ np.vstack([(np.cos(u) * np.sin(v)).ravel(), (np.sin(u) * np.sin(v)).ravel()])
-    top = ratings.mean() + max(ratings.std(), 0.35) * np.cos(v)
-    return flat[0].reshape(u.shape) + center[0], flat[1].reshape(u.shape) + center[1], top, center
+    ball = np.vstack([(np.cos(u) * np.sin(v)).ravel(), (np.sin(u) * np.sin(v)).ravel(), np.cos(v).ravel()])
+    shell = (axes @ ball[:points.shape[1]] + center[:, None]).reshape(-1, *u.shape)
+    if ratings is None:
+        return shell
+    return np.stack([*shell, ratings.mean() + max(ratings.std(), 0.35) * np.cos(v)])
 
 
-def map_3d(view, colors, focus):
-    """Peta 3D: posisi mendatar = kemiripan isi, tinggi = rating, gelembung = cluster."""
-    fig = go.Figure()
-    jitter = np.random.default_rng(0).uniform(-0.22, 0.22, len(view))      # agar titik satu rating tidak bertumpuk
-    for name, part in view.assign(z=view["score"] + jitter).groupby("nama_cluster"):
+def axis_line(fig, start, end, texts, position="middle left"):
+    """Garis sumbu buatan sendiri; label sumbu bawaan Plotly sering keluar dari bingkai."""
+    line = np.linspace(start, end, len(texts))
+    fig.add_scatter3d(x=line[:, 0], y=line[:, 1], z=line[:, 2], mode="lines+markers+text", hoverinfo="skip",
+                      text=texts, textposition=position, textfont=dict(size=13, color="#55556a"),
+                      line=dict(color="#8a8a99", width=3), marker=dict(size=3, color="#8a8a99"))
+
+
+def map_3d(view, colors, focus, by_rating):
+    """Peta 3D dengan gelembung per cluster. Sumbu tegak berisi rating (mendatar t-SNE 2 dimensi),
+    atau komponen ketiga dari t-SNE 3 dimensi."""
+    fig, reviews = go.Figure(), read("hasil_clustering.csv")
+    if by_rating:
+        jitter = np.random.default_rng(0).uniform(-0.22, 0.22, len(view))      # agar titik satu rating tidak bertumpuk
+        view, axes = view.assign(z=view["score"] + jitter), ["x", "y", "z"]
+        gap, z_range, aspect = 0.12, [0.5, 5.8], dict(x=1.5, y=1.5, z=0.95)
+    else:
+        axes = ["x3", "y3", "z3"]
+        low, high = reviews[axes].quantile(0.005).to_numpy(), reviews[axes].quantile(0.995).to_numpy()
+        gap, z_range, aspect = (high - low)[2] * 0.04, None, dict(x=1.3, y=1.3, z=1.1)
+    for name, part in view.groupby("nama_cluster"):
         dim = focus not in (ALL, name)
-        fig.add_scatter3d(x=part["x"], y=part["y"], z=part["z"], mode="markers",
+        fig.add_scatter3d(x=part[axes[0]], y=part[axes[1]], z=part[axes[2]], mode="markers",
                           marker=dict(size=2.4, color="#dcdce4" if dim else colors[name], opacity=0.25 if dim else 0.65),
                           customdata=np.column_stack([part["app"], part["score"], part["content"].str.slice(0, 90)]),
                           hovertemplate=f"<b>{name}</b><br>%{{customdata[0]}}, rating %{{customdata[1]}}"
                                         "<br>%{customdata[2]}<extra></extra>")
         if dim or len(part) < 20:       # terlalu sedikit titik untuk membentuk gelembung
             continue
-        x, y, z, center = bubble(part[["x", "y"]].to_numpy(), part["score"])
+        x, y, z = bubble(part[["x", "y"]].to_numpy(), part["score"]) if by_rating else bubble(part[axes].to_numpy())
         fig.add_surface(x=x, y=y, z=z, opacity=0.25, showscale=False, hoverinfo="skip",
                         colorscale=[[0, colors[name]], [1, colors[name]]],
                         lighting=dict(ambient=0.8, diffuse=0.4, specular=0.1),
                         contours=dict(x_highlight=False, y_highlight=False, z_highlight=False))
-        fig.add_scatter3d(x=[center[0]], y=[center[1]], z=[z.max() + 0.12], mode="text", hoverinfo="skip",
+        fig.add_scatter3d(x=[x.mean()], y=[y.mean()], z=[z.max() + gap], mode="text", hoverinfo="skip",
                           text=[f"<b>{name.split(':')[0]}</b>"], textfont=dict(size=14, color="#23232f"))
-    # Skala rating ikut berputar bersama titik; label sumbu bawaan sering keluar dari bingkai.
-    reviews = read("hasil_clustering.csv")
-    x, y = reviews["x"].quantile(0.93), reviews["y"].quantile(0.03)
-    fig.add_scatter3d(x=[x] * 5, y=[y] * 5, z=[1, 2, 3, 4, 5], mode="lines+markers+text", hoverinfo="skip",
-                      text=["★ 1", "★ 2", "★ 3", "★ 4", "★ 5"], textposition="middle left",
-                      textfont=dict(size=13, color="#55556a"), line=dict(color="#8a8a99", width=3),
-                      marker=dict(size=3, color="#8a8a99"))
+    if by_rating:
+        x, y = reviews["x"].quantile(0.99), reviews["y"].quantile(0.02)
+        axis_line(fig, (x, y, 1), (x, y, 5), [f"★ {i}" for i in range(1, 6)])
+    else:
+        corner = np.array([high[0], low[1], low[2]])
+        for i in range(3):
+            end = corner.copy()
+            end[i] += 0.5 * ((low if i == 0 else high)[i] - corner[i])
+            axis_line(fig, corner, end, ["", f"t-SNE {i + 1}"], "top center")
     flat = dict(title="", showticklabels=False, showbackground=False, gridcolor="#e6e6ee", zeroline=False,
                 showspikes=False)
     fig.update_layout(height=460, margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
-                      scene=dict(xaxis=flat, yaxis=flat, aspectmode="manual", aspectratio=dict(x=1.5, y=1.5, z=0.95),
-                                 zaxis={**flat, "range": [0.5, 5.8]},
-                                 camera=dict(eye=dict(x=1.22, y=1.1, z=0.45), center=dict(x=0, y=0, z=-0.05))))
+                      scene=dict(xaxis=flat, yaxis=flat, zaxis={**flat, "range": z_range}, aspectmode="manual",
+                                 aspectratio=aspect,
+                                 camera=dict(eye=dict(x=0.77, y=1.45, z=0.45), center=dict(x=0, y=0, z=-0.05))))
     return fig
 
 
@@ -267,7 +288,11 @@ def page_overview():
     map_card = left.container(border=True, height="stretch")
     head, controls = map_card.columns([1, 1.15], gap="medium")
     head.subheader("Peta ulasan", anchor=False)
-    head.caption("Seret untuk memutar, gulir untuk memperbesar. Tinggi titik menunjukkan rating, gelembung menandai cluster.")
+    z_axis = head.segmented_control("Sumbu Z", ["Rating", "t-SNE 3"], default="Rating", required=True, key="z_axis",
+                                    help="Rating: tinggi titik adalah rating ulasan, posisi mendatar dari t-SNE 2 dimensi. "
+                                         "t-SNE 3: ketiga sumbu dari t-SNE 3 dimensi, jadi posisi titik hanya "
+                                         "menunjukkan kemiripan isi ulasan.")
+    head.caption("Seret untuk memutar, gulir untuk memperbesar. Gelembung menandai cluster.")
     with controls:
         chosen = st.pills("Aplikasi", apps, selection_mode="multi", default=apps, label_visibility="collapsed")
         k_slider()
@@ -281,7 +306,7 @@ def page_overview():
     picked = st.session_state.get(size_key, {}).get("selection", {}).get("points", [])
     focus = picked[0]["y"] if picked and picked[0]["y"] in counts.index else ALL
 
-    map_card.plotly_chart(map_3d(view, colors, focus), width="stretch", key="map_3d", config={"displayModeBar": False})
+    map_card.plotly_chart(map_3d(view, colors, focus, z_axis == "Rating"), width="stretch", key="map_3d", config={"displayModeBar": False})
     st.html(KEEP_CAMERA, unsafe_allow_javascript=True)
     with right.container(border=True, height="stretch", key="size_card"):
         size_tab, cloud_tab = st.tabs(["Ukuran cluster", "Word cloud"], key="size_tabs", on_change="rerun")
@@ -382,6 +407,9 @@ def metric_line(table, metric, chosen):
     after = table[metric].shift(-1)[codes == chosen].iloc[0]
     rising, below = after > last[metric].iloc[0], "%" in metric
     position = ("bottom " if below else "top ") + ("right" if rising == below else "left")
+    before = table[metric].shift(1)[codes == chosen].iloc[0]
+    if min(before, after) > last[metric].iloc[0]:        # titik terendah: label tepat di bawahnya
+        position = "bottom center"
     fig = go.Figure([
         go.Scatter(x=codes, y=table[metric], mode="lines+markers", line=dict(color=ACCENT, width=2),
                    marker=dict(size=8), customdata=table["Konfigurasi"],
@@ -389,10 +417,7 @@ def metric_line(table, metric, chosen):
         go.Scatter(x=[chosen], y=last[metric], mode="markers+text", hoverinfo="skip",
                    marker=dict(size=15, color=ACCENT, line=dict(color="white", width=3)),
                    text=[f"<b>{last[metric].iloc[0]:{fmt}}</b>"], textposition=position, cliponaxis=False)])
-    if "%" in metric:
-        fig.add_hline(y=50, line_dash="dot", line_color="#8a8a99", annotation_text="batas 50%",
-                      annotation_position="bottom right")
-    low, high = table[metric].min(), max(table[metric].max(), 50 if "%" in metric else -1)
+    low, high = table[metric].min(), table[metric].max()
     pad = (high - low) * 0.18
     fig.update_layout(height=250, showlegend=False, margin=dict(l=0, r=8, t=8, b=0),
                       xaxis=dict(type="category", showgrid=False),
@@ -402,10 +427,10 @@ def metric_line(table, metric, chosen):
 
 def page_eval():
     scenarios = {
-        "Preprocessing": (1, FINAL["variant"], "P4 unggul di Silhouette, DBI, dan Calinski–Harabasz di antara varian yang lolos batas 50%. Model akhir memakai P2, yang dipilih berdasarkan koherensi kata kunci (NPMI)."),
-        "Ekstraksi fitur": (2, FINAL["feature"], "TF-IDF + SVD (F4) unggul di Silhouette, semantic embedding (F6) di DBI dan Calinski–Harabasz, dan word embedding (F5) paling merata. Ruang fitur tiap metode berbeda, jadi hanya porsi cluster terbesar yang dapat dibandingkan langsung. Model akhir memakai F5, yang kata kuncinya paling koheren (NPMI 0,147, sedangkan F6 0,106)."),
-        "Algoritma": (3, FINAL["algorithm"], "K-Means (A1) terbaik pada keempat metrik."),
-        "Jumlah cluster": (4, str(K_FINAL), "Di antara k yang lolos batas 50%, k = 3 unggul di Silhouette dan Calinski–Harabasz, dan berada di urutan kedua pada DBI setelah k = 4. Rata-rata peringkatnya terbaik (1,33, sedangkan k = 4 2,33), jadi model akhir memakai k = 3."),
+        "Preprocessing": (1, FINAL["variant"], "P5 unggul di Silhouette dan Calinski–Harabasz serta kedua terbaik di DBI, jadi skornya tertinggi. Cluster terbesarnya 53,6%, tetapi turun menjadi 34,6% pada model akhir."),
+        "Ekstraksi fitur": (2, FINAL["feature"], "Word embedding (F5) unggul jelas di Silhouette. Semantic embedding (F6) sedikit lebih baik di DBI dan Calinski–Harabasz, tetapi Silhouette-nya jauh di bawah F5. Ruang fitur tiap metode berbeda, jadi perbandingan ini bersifat indikatif."),
+        "Algoritma": (3, FINAL["algorithm"], "K-Means (A1) terbaik di Silhouette, DBI, dan Calinski–Harabasz."),
+        "Jumlah cluster": (4, str(K_FINAL), "k = 4 memiliki DBI terbaik dan skor tertinggi. Silhouette dan Calinski–Harabasz tertinggi ada pada k = 2, tetapi DBI-nya lebih buruk dan satu cluster memuat 59,9% ulasan."),
     }
     data = read("metrik_internal.csv")
     # on_change membuat hanya tab yang terbuka yang digambar.
@@ -415,7 +440,7 @@ def page_eval():
         table = data[data["Skenario"] == number_].drop(columns="Skenario")
         with tab:
             st.write(note)
-            st.caption("Titik besar menandai konfigurasi yang dipakai model akhir.")
+            st.caption("Titik besar menandai konfigurasi yang dipakai model akhir. Skor = 40% Silhouette + 40% DBI + 20% Calinski–Harabasz, masing-masing diskalakan 0 sampai 1 di dalam skenario.")
             items = list(METRICS.items())
             for pair in (items[:2], items[2:]):
                 for col, (metric, (title, info)) in zip(st.columns(2), pair):

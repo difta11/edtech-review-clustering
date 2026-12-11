@@ -79,15 +79,20 @@ def dense_indices(X, labels):
             "Calinski-Harabasz": calinski_harabasz_score(X, labels)}
 
 
-def rank_select(table, criteria, max_share=50):
-    """Peringkat rata-rata atas `criteria` (besar lebih baik).
+WEIGHTS = {"Silhouette": 0.4, "Davies-Bouldin": -0.4, "Calinski-Harabasz": 0.2}    # negatif: kecil lebih baik
 
-    Konfigurasi yang cluster terbesarnya > max_share% dianggap gagal memisahkan data.
+
+def score_select(table):
+    """Skor berbobot 0 sampai 1 dan kode konfigurasi terbaik.
+
+    Silhouette dan Davies-Bouldin adalah metrik utama, Calinski-Harabasz pendukung. Tiap metrik
+    diskalakan 0-1 di dalam satu skenario. Porsi cluster terbesar hanya diagnostik, tidak ikut skor.
     """
-    t = table.copy()
-    t["Peringkat rata-rata"] = t[criteria].rank(ascending=False).mean(axis=1)
-    valid = t["Cluster terbesar (%)"] <= max_share
-    pool = t[valid] if valid.any() else t
-    best = pool["Peringkat rata-rata"].idxmin()
+    score = 0
+    for metric, weight in WEIGHTS.items():
+        v = table[metric].astype(float) * np.sign(weight)
+        score = score + abs(weight) * (v - v.min()) / (v.max() - v.min())
+    t = table.assign(Skor=score)
+    best = score.idxmax()
     t["Terpilih"] = ["✔" if i == best else "" for i in t.index]
     return t, best

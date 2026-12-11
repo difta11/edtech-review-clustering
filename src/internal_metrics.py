@@ -1,7 +1,7 @@
 """Metrik internal keempat skenario untuk halaman evaluasi Streamlit.
 
 Menghitung ulang cluster dengan konfigurasi yang sama seperti notebook, lalu menyimpan
-Silhouette, Davies-Bouldin, Calinski-Harabasz, dan porsi cluster terbesar.
+Silhouette, Davies-Bouldin, Calinski-Harabasz, porsi cluster terbesar, dan skor berbobot.
 Jalankan: python -m src.internal_metrics (perlu paket onnxruntime dan tokenizers untuk F6)
 """
 import numpy as np
@@ -10,7 +10,7 @@ from scipy import sparse
 from sklearn.metrics import silhouette_score
 
 from .data import build_corpus, load_reviews
-from .evaluation import dense_indices
+from .evaluation import dense_indices, score_select
 from .features import FEATURES, build_vectorizer
 from .modeling import ALGORITHMS, fit_labels
 from .pipeline import DATA_PATH, FINAL, ROOT
@@ -39,7 +39,8 @@ def main():
                      "Silhouette": silhouette_score(X, labels, metric="cosine"), **dense_indices(dense, labels),
                      "Cluster terbesar (%)": np.bincount(labels).max() / len(labels) * 100})
         print(rows[-1])
-    pd.DataFrame(rows).to_csv(ROOT / "outputs" / "metrik_internal.csv", index=False)
+    table = pd.concat(score_select(g)[0] for _, g in pd.DataFrame(rows).groupby("Skenario", sort=False))
+    table.drop(columns="Terpilih").to_csv(ROOT / "outputs" / "metrik_internal.csv", index=False)
 
 
 if __name__ == "__main__":

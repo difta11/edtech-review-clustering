@@ -1,4 +1,5 @@
 cluster,nama,ulasan,rata_rating,rating_1_2,persen,kata_kunci,Duolingo,Kahoot,Khan Academy
-0,"C1: time, use, work",2305,2.7,51.11,36.4,"time, use, work, fix, answer, lesson, try, make, question, say",26.2,34.6,39.1
-1,"C3: learn, language, fun",1995,4.64,4.56,31.5,"learn, language, fun, game, help, play, chess, english, new, easy",67.1,22.5,10.4
-2,"C2: free, learn, amaze",2041,4.66,5.54,32.2,"free, learn, amaze, student, study, math, use, help, education, understand",8.0,10.0,82.0
+0,C4: Gamification,793,4.3,13.49,12.5,"game, fun, play, quiz, friend, make, family, learn, school, kid",19.3,74.8,5.9
+1,C3: Language Learning,1350,4.59,5.41,21.3,"learn, language, help, english, chess, new, fun, speak, spanish, way",86.1,3.9,9.9
+2,C1: User Complaints,2194,2.78,49.18,34.6,"time, use, work, lesson, fix, answer, try, say, need, pay",28.2,29.0,42.8
+3,C2: Learning Accessibility,2004,4.63,6.14,31.6,"free, learn, amaze, student, math, study, use, help, education, understand",8.5,8.4,83.0

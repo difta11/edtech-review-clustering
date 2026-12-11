@@ -2,7 +2,9 @@
 
 Final Project Text Mining. Mengelompokkan ulasan Google Play untuk Duolingo, Khan Academy, dan Kahoot menurut temanya, lengkap dengan prototipe Streamlit.
 
-**Model akhir:** stopword removal → word embedding PPMI-SVD (100 dimensi) → K-Means (k = 3)
+**Model akhir:** lemmatization + penghapusan stopword umum dan domain → word embedding PPMI-SVD (100 dimensi) → K-Means (k = 4)
+
+Konfigurasi dipilih dengan skor berbobot: Silhouette 40%, Davies-Bouldin 40%, dan Calinski-Harabasz 20%. Porsi cluster terbesar hanya dipakai sebagai diagnostik.
 
 ## Menjalankan prototipe
 
@@ -16,7 +18,7 @@ python -m venv .venv
 
 Di macOS/Linux, ganti `.venv\Scripts\python` dengan `.venv/bin/python`.
 
-Fitur: slider jumlah cluster (k = 2 sampai 12) yang langsung memperbarui hasil, uji ulasan, jelajah cluster beserta word cloud, peta ulasan 3D dengan sumbu rating, dan hasil evaluasi. Teks masukan sebaiknya berbahasa Inggris.
+Fitur: slider jumlah cluster (k = 2 sampai 12) yang langsung memperbarui hasil, uji ulasan, jelajah cluster beserta word cloud, peta ulasan 3D dengan sumbu Z rating atau t-SNE, dan hasil evaluasi. Teks masukan sebaiknya berbahasa Inggris.
 
 ## Menjalankan ulang eksperimen
 

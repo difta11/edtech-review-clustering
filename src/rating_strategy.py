@@ -8,7 +8,7 @@ Jalankan: python -m src.rating_strategy (perlu paket onnxruntime dan tokenizers)
 import numpy as np
 import pandas as pd
 
-from .evaluation import TermScorer, dense_indices, evaluate
+from .evaluation import TermScorer, dense_indices, evaluate, score_select
 from .features import build_vectorizer
 from .modeling import fit_labels
 from .pipeline import FINAL, ROOT, name_clusters
@@ -19,15 +19,6 @@ GROUPS = {"Negatif": (1, 2), "Netral": (3, 3), "Positif": (4, 5)}
 REPRESENTATIONS = ["TF-IDF + SVD", "Word embedding", "Semantic embedding"]
 CHOSEN = "Semantic embedding"
 K_RANGE = range(2, 9)
-
-
-def select_k(table):
-    """Peringkat rata-rata Silhouette, DBI, dan Calinski-Harabasz di antara k yang cluster
-    terbesarnya tidak lebih dari 50%. Bila seri, dipilih Silhouette tertinggi."""
-    t = table[table["Cluster terbesar (%)"] <= 50].set_index("k")
-    rank = (t["Silhouette"].rank(ascending=False) + t["Davies-Bouldin"].rank()
-            + t["Calinski-Harabasz"].rank(ascending=False))
-    return int(t.loc[rank == rank.min(), "Silhouette"].idxmax())
 
 
 def main():
@@ -50,7 +41,7 @@ def main():
                 rows.append({"Kelompok": group, "Representasi": name, "k": k,
                              **evaluate(X[mask], y, scorer), **dense_indices(X[mask], y)})
         table = pd.DataFrame(rows).query("Kelompok == @group and Representasi == @CHOSEN")
-        k = select_k(table)
+        k = int(score_select(table.set_index("k"))[1])
         for row in rows:
             if row["Kelompok"] == group:
                 row["k terpilih"] = row["k"] == k

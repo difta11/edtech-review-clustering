@@ -36,10 +36,10 @@ Percobaan tambahan `python -m src.rating_strategy` memisahkan ulasan menurut rat
 
 | Penanggung jawab | Tahapan | Kode | Skenario |
 |---|---|---|---|
-| [Nama Anggota 1] | Data dan preprocessing | `src/data.py`, `src/preprocessing.py` | S1: variasi preprocessing |
-| [Nama Anggota 2] | Representasi teks dan Streamlit | `src/features.py`, `app.py` | S2: metode ekstraksi fitur |
-| [Nama Anggota 3] | Pemodelan | `src/modeling.py`, `src/pipeline.py` | S3: perbandingan algoritma |
-| [Nama Anggota 4] | Evaluasi dan analisis | `src/evaluation.py` | S4: jumlah cluster (k) |
+| Moch. Dafy Irwansyah | Data dan preprocessing | `src/data.py`, `src/preprocessing.py` | S1: variasi preprocessing |
+| Difta Raditya Pratama | Representasi teks dan Streamlit | `src/features.py`, `app.py` | S2: metode ekstraksi fitur |
+| Constantine Calvin G. | Pemodelan | `src/modeling.py`, `src/pipeline.py` | S3: perbandingan algoritma |
+| Yafi Muhamad Faldin | Evaluasi dan analisis | `src/evaluation.py` | S4: jumlah cluster (k) |
 
 `EdTech_Text_Clustering_Topic_Modeling.ipynb` adalah eksplorasi awal yang dipakai sebagai konfigurasi pembanding.
 

@@ -1,7 +1,6 @@
 """Prototipe Streamlit: clustering ulasan aplikasi EdTech. Jalankan: streamlit run app.py"""
 import numpy as np
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 from scipy.optimize import linear_sum_assignment
@@ -24,6 +23,12 @@ METRICS = {
     "Davies-Bouldin": ("Davies–Bouldin Index (DBI)", "Makin kecil makin baik"),
     "Calinski-Harabasz": ("Calinski–Harabasz Index", "Makin besar makin baik"),
     "Cluster terbesar (%)": ("Cluster terbesar (%)", "Di atas 50% berarti data gagal dipisahkan"),
+}
+METRIC_COLUMNS = {
+    "Silhouette": st.column_config.NumberColumn(format="%.3f"),
+    "Davies-Bouldin": st.column_config.NumberColumn("DBI", format="%.3f"),
+    "Calinski-Harabasz": st.column_config.NumberColumn("Calinski–Harabasz", format="%.1f"),
+    "Cluster terbesar (%)": st.column_config.NumberColumn(format="%.1f"),
 }
 EXAMPLES = {
     "Belajar bahasa": "This app helps me learn Japanese and Spanish every day, the lessons are short and easy",
@@ -168,6 +173,80 @@ def kpi_cards():
                    delta_description=None if k == K_FINAL else f"vs k = {K_FINAL}")
 
 
+def bubble(points, ratings, share=0.6):
+    """Permukaan elipsoid satu cluster. Mendatar melingkupi `share` titik terdekat dari pusatnya,
+    tegak mengikuti rata-rata dan simpangan baku rating."""
+    spread = lambda c, cov: np.einsum("ij,jk,ik->i", points - c, np.linalg.inv(cov), points - c)
+    center, cov = np.median(points, axis=0), np.cov(points.T)
+    for _ in range(3):      # titik pencilan disisihkan agar gelembung tidak melebar
+        dist = spread(center, cov)
+        core = points[dist <= np.quantile(dist, share)]
+        center, cov = core.mean(0), np.cov(core.T)
+    axes = np.linalg.cholesky(cov) * np.sqrt(np.quantile(spread(center, cov), share))
+    u, v = np.meshgrid(np.linspace(0, 2 * np.pi, 33), np.linspace(0, np.pi, 17))
+    flat = axes @ np.vstack([(np.cos(u) * np.sin(v)).ravel(), (np.sin(u) * np.sin(v)).ravel()])
+    top = ratings.mean() + max(ratings.std(), 0.35) * np.cos(v)
+    return flat[0].reshape(u.shape) + center[0], flat[1].reshape(u.shape) + center[1], top, center
+
+
+def map_3d(view, colors, focus):
+    """Peta 3D: posisi mendatar = kemiripan isi, tinggi = rating, gelembung = cluster."""
+    fig = go.Figure()
+    jitter = np.random.default_rng(0).uniform(-0.22, 0.22, len(view))      # agar titik satu rating tidak bertumpuk
+    for name, part in view.assign(z=view["score"] + jitter).groupby("nama_cluster"):
+        dim = focus not in (ALL, name)
+        fig.add_scatter3d(x=part["x"], y=part["y"], z=part["z"], mode="markers",
+                          marker=dict(size=2.4, color="#dcdce4" if dim else colors[name], opacity=0.25 if dim else 0.65),
+                          customdata=np.column_stack([part["app"], part["score"], part["content"].str.slice(0, 90)]),
+                          hovertemplate=f"<b>{name}</b><br>%{{customdata[0]}}, rating %{{customdata[1]}}"
+                                        "<br>%{customdata[2]}<extra></extra>")
+        if dim or len(part) < 20:       # terlalu sedikit titik untuk membentuk gelembung
+            continue
+        x, y, z, center = bubble(part[["x", "y"]].to_numpy(), part["score"])
+        fig.add_surface(x=x, y=y, z=z, opacity=0.25, showscale=False, hoverinfo="skip",
+                        colorscale=[[0, colors[name]], [1, colors[name]]],
+                        lighting=dict(ambient=0.8, diffuse=0.4, specular=0.1),
+                        contours=dict(x_highlight=False, y_highlight=False, z_highlight=False))
+        fig.add_scatter3d(x=[center[0]], y=[center[1]], z=[z.max() + 0.12], mode="text", hoverinfo="skip",
+                          text=[f"<b>{name.split(':')[0]}</b>"], textfont=dict(size=14, color="#23232f"))
+    # Skala rating ikut berputar bersama titik; label sumbu bawaan sering keluar dari bingkai.
+    reviews = read("hasil_clustering.csv")
+    x, y = reviews["x"].quantile(0.93), reviews["y"].quantile(0.03)
+    fig.add_scatter3d(x=[x] * 5, y=[y] * 5, z=[1, 2, 3, 4, 5], mode="lines+markers+text", hoverinfo="skip",
+                      text=["★ 1", "★ 2", "★ 3", "★ 4", "★ 5"], textposition="middle left",
+                      textfont=dict(size=13, color="#55556a"), line=dict(color="#8a8a99", width=3),
+                      marker=dict(size=3, color="#8a8a99"))
+    flat = dict(title="", showticklabels=False, showbackground=False, gridcolor="#e6e6ee", zeroline=False,
+                showspikes=False)
+    fig.update_layout(height=460, margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
+                      scene=dict(xaxis=flat, yaxis=flat, aspectmode="manual", aspectratio=dict(x=1.5, y=1.5, z=0.95),
+                                 zaxis={**flat, "range": [0.5, 5.8]},
+                                 camera=dict(eye=dict(x=1.22, y=1.1, z=0.45), center=dict(x=0, y=0, z=-0.05))))
+    return fig
+
+
+# Streamlit membuat ulang grafik setiap datanya berubah, sehingga sudut putar peta 3D hilang.
+# Skrip ini mengingat sudut terakhir dan memasangnya lagi pada grafik yang baru.
+KEEP_CAMERA = """<script>
+if (!window.keepCamera) {
+  window.keepCamera = setInterval(() => {
+    const plot = [...document.querySelectorAll(".js-plotly-plot")].find(p => p._fullLayout?.scene?._scene);
+    if (!plot) return;
+    const scene = plot._fullLayout.scene;
+    if (plot.cameraReady) {
+      window.lastCamera = scene._scene.getCamera();
+    } else {
+      if (window.lastCamera) {
+        plot.layout.scene.camera = window.lastCamera;
+        scene._scene.setViewport({...scene, camera: window.lastCamera});
+      }
+      plot.cameraReady = true;
+    }
+  }, 150);
+}
+</script>"""
+
+
 def page_overview():
     kpi_cards()
     reviews = read("hasil_clustering.csv").assign(
@@ -177,7 +256,7 @@ def page_overview():
     map_card = left.container(border=True, height="stretch")
     head, controls = map_card.columns([1, 1.15], gap="medium")
     head.subheader("Peta ulasan", anchor=False)
-    head.caption("Satu titik adalah satu ulasan. Posisi titik tetap, warnanya mengikuti cluster.")
+    head.caption("Seret untuk memutar, gulir untuk memperbesar. Tinggi titik menunjukkan rating, gelembung menandai cluster.")
     with controls:
         chosen = st.pills("Aplikasi", apps, selection_mode="multi", default=apps, label_visibility="collapsed")
         k_slider()
@@ -190,18 +269,9 @@ def page_overview():
     size_key = f"size_{k}"
     picked = st.session_state.get(size_key, {}).get("selection", {}).get("points", [])
     focus = picked[0]["y"] if picked and picked[0]["y"] in counts.index else ALL
-    shown = {n: c if focus in (ALL, n) else "#dcdce4" for n, c in colors.items()}
 
-    with map_card:
-        fig = px.scatter(view.assign(ulasan=view["content"].str.slice(0, 90)), x="x", y="y",
-                         color="nama_cluster", color_discrete_map=shown, render_mode="webgl",
-                         # cluster yang disorot digambar terakhir agar tidak tertutup
-                         category_orders={"nama_cluster": sorted(names.values(), key=lambda n: n == focus)},
-                         hover_data={"x": False, "y": False, "ulasan": True, "app": True, "score": True})
-        fig.update_traces(marker=dict(size=5, opacity=0.75))
-        fig.update_layout(height=460, margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
-                          xaxis=dict(visible=False), yaxis=dict(visible=False))
-        st.plotly_chart(fig, width="stretch")
+    map_card.plotly_chart(map_3d(view, colors, focus), width="stretch", key="map_3d", config={"displayModeBar": False})
+    st.html(KEEP_CAMERA, unsafe_allow_javascript=True)
     with right.container(border=True, height="stretch", key="size_card"):
         size_tab, cloud_tab = st.tabs(["Ukuran cluster", "Word cloud"], key="size_tabs", on_change="rerun")
         with size_tab:
@@ -319,53 +389,6 @@ def metric_line(table, metric, chosen):
     return fig
 
 
-def page_eval():
-    scenarios = {
-        "Preprocessing": (1, FINAL["variant"], "P4 unggul di Silhouette, DBI, dan Calinski–Harabasz di antara varian yang lolos batas 50%. Model akhir memakai P2, yang dipilih berdasarkan koherensi kata kunci (NPMI)."),
-        "Ekstraksi fitur": (2, FINAL["feature"], "Word embedding (F5) paling merata dan Calinski–Harabasz-nya tertinggi. Ruang fitur tiap metode berbeda, jadi hanya porsi cluster terbesar yang dapat dibandingkan langsung."),
-        "Algoritma": (3, FINAL["algorithm"], "K-Means (A1) terbaik pada keempat metrik."),
-        "Jumlah cluster": (4, str(K_FINAL), "Di antara k yang lolos batas 50%, k = 3 unggul di Silhouette dan Calinski–Harabasz, jadi model akhir memakai k = 3. DBI terbaik ada di k = 4."),
-    }
-    data = read("metrik_internal.csv")
-    # on_change membuat hanya tab yang terbuka yang digambar.
-    for tab, (number_, chosen, note) in zip(st.tabs(list(scenarios), on_change="rerun"), scenarios.values()):
-        if not tab.open:
-            continue
-        table = data[data["Skenario"] == number_].drop(columns="Skenario")
-        with tab:
-            st.write(note)
-            st.caption("Titik besar menandai konfigurasi yang dipakai model akhir.")
-            items = list(METRICS.items())
-            for pair in (items[:2], items[2:]):
-                for col, (metric, (title, info)) in zip(st.columns(2), pair):
-                    with col, card(title, info):
-                        st.plotly_chart(metric_line(table, metric, chosen), width="stretch",
-                                        key=f"{number_}_{metric}", config={"displayModeBar": False})
-            with card("Tabel lengkap"):
-                codes = table["Kode"].astype(str)
-                st.dataframe(table.assign(Kode=codes, dipakai=codes == chosen), width="stretch", hide_index=True,
-                             height="content", column_config={
-                                 "Silhouette": st.column_config.NumberColumn(format="%.3f"),
-                                 "Davies-Bouldin": st.column_config.NumberColumn("DBI", format="%.3f"),
-                                 "Calinski-Harabasz": st.column_config.NumberColumn("Calinski–Harabasz", format="%.1f"),
-                                 "Cluster terbesar (%)": st.column_config.NumberColumn(format="%.1f"),
-                                 "dipakai": st.column_config.CheckboxColumn("Model akhir")})
-
-
-@st.cache_data(show_spinner="Menyiapkan kelompok rating...")
-def sentiment_group(group):
-    """Ulasan satu kelompok rating beserta kata kunci dan word cloud tiap clusternya."""
-    part = read("hasil_clustering.csv").drop(columns="nama_cluster").merge(
-        read("strategi_rating_cluster.csv"), on="reviewId").query("kelompok == @group").reset_index(drop=True)
-    scorer = TermScorer([preprocess(t, "P5") for t in part["content"]])
-    order = sorted(part["nama_cluster"].unique())
-    labels = part["nama_cluster"].map({n: i for i, n in enumerate(order)})
-    keywords = {order[c]: t for c, t in scorer.top_terms(labels).items()}
-    palette = dict(zip(order, COLORS))
-    members = {n: np.flatnonzero(part["nama_cluster"] == n) for n in order}
-    return part, keywords, palette, draw_clouds(scorer, members, palette, 220, 130)
-
-
 def compare_line(table, metric, k_chosen):
     """Satu metrik untuk tiga representasi; titik besar menandai k terpilih."""
     fmt = ".1f" if metric in ("Cluster terbesar (%)", "Calinski-Harabasz") else ".3f"
@@ -385,72 +408,68 @@ def compare_line(table, metric, k_chosen):
     return fig
 
 
-def page_sentiment():
-    st.write("Ulasan dipisah dulu menurut rating, lalu tiap kelompok dikelompokkan lagi dengan K-Means. "
-             "Cluster akhirnya memakai semantic embedding (all-MiniLM-L6-v2), yang dibandingkan dengan "
-             "TF-IDF + SVD dan word embedding.")
-    groups = {"Negatif": "rating 1–2", "Netral": "rating 3", "Positif": "rating 4–5"}
-    data = read("strategi_rating_metrik.csv")
-    tabs = st.tabs([f"{g} ({info})" for g, info in groups.items()], on_change="rerun")
-    for tab, group in zip(tabs, groups):
+def sentiment_comparison():
+    """Strategi bertingkat: ulasan dipisah menurut rating, lalu tiap kelompok dikelompokkan lagi."""
+    st.write("Ulasan dipisah dulu menurut rating, lalu tiap kelompok dikelompokkan lagi dengan K-Means. Di sini semantic "
+             "embedding (all-MiniLM-L6-v2) dibandingkan dengan TF-IDF + SVD dan word embedding.")
+    groups = {"Negatif": "Negatif (rating 1–2)", "Netral": "Netral (rating 3)", "Positif": "Positif (rating 4–5)"}
+    group = st.segmented_control("Kelompok", list(groups), format_func=groups.get, default="Negatif", required=True,
+                                 label_visibility="collapsed")
+    table = read("strategi_rating_metrik.csv").query("Kelompok == @group")
+    k_chosen = int(table.loc[table["k terpilih"], "k"].iloc[0])
+    st.caption(f"Titik besar menandai k = {k_chosen}, yaitu k dengan peringkat terbaik untuk semantic embedding. Ruang fitur "
+               "tiap representasi berbeda, jadi hanya porsi cluster terbesar yang dapat dibandingkan langsung.")
+    items = list(METRICS.items())
+    for pair in (items[:2], items[2:]):
+        for col, (metric, (title, info)) in zip(st.columns(2), pair):
+            with col, card(title, info):
+                st.plotly_chart(compare_line(table, metric, k_chosen), width="stretch", key=f"{group}_{metric}",
+                                config={"displayModeBar": False})
+    with card(f"Nilai pada k = {k_chosen}"):
+        st.dataframe(table.loc[table["k"] == k_chosen, ["Representasi", *METRICS]], width="stretch", hide_index=True,
+                     height="content", column_config=METRIC_COLUMNS)
+    with card(f"Cluster semantic embedding pada kelompok {group.lower()}"):
+        names = read("strategi_rating_cluster.csv").query("kelompok == @group")["nama_cluster"].value_counts()
+        st.plotly_chart(bar(names.values, names.index, ".0f", 200), width="stretch", key=f"size_{group}",
+                        config={"displayModeBar": False})
+
+
+def page_eval():
+    scenarios = {
+        "Preprocessing": (1, FINAL["variant"], "P4 unggul di Silhouette, DBI, dan Calinski–Harabasz di antara varian yang lolos batas 50%. Model akhir memakai P2, yang dipilih berdasarkan koherensi kata kunci (NPMI)."),
+        "Ekstraksi fitur": (2, FINAL["feature"], "Word embedding (F5) paling merata dan Calinski–Harabasz-nya tertinggi. Ruang fitur tiap metode berbeda, jadi hanya porsi cluster terbesar yang dapat dibandingkan langsung."),
+        "Algoritma": (3, FINAL["algorithm"], "K-Means (A1) terbaik pada keempat metrik."),
+        "Jumlah cluster": (4, str(K_FINAL), "Di antara k yang lolos batas 50%, k = 3 unggul di Silhouette dan Calinski–Harabasz, dan berada di urutan kedua pada DBI setelah k = 4. Rata-rata peringkatnya terbaik (1,33, sedangkan k = 4 2,33), jadi model akhir memakai k = 3."),
+    }
+    data = read("metrik_internal.csv")
+    # on_change membuat hanya tab yang terbuka yang digambar.
+    *tabs, sentiment_tab = st.tabs([*scenarios, "Per sentimen"], on_change="rerun")
+    if sentiment_tab.open:
+        with sentiment_tab:
+            sentiment_comparison()
+    for tab, (number_, chosen, note) in zip(tabs, scenarios.values()):
         if not tab.open:
             continue
-        table = data[data["Kelompok"] == group]
-        k_chosen = int(table.loc[table["k terpilih"], "k"].iloc[0])
-        part, keywords, palette, clouds = sentiment_group(group)
-        counts = part["nama_cluster"].value_counts()
+        table = data[data["Skenario"] == number_].drop(columns="Skenario")
         with tab:
-            left, right = st.columns(2)
-            with left, card("Ukuran cluster", f"{number(len(part))} ulasan, k = {k_chosen}"):
-                st.plotly_chart(bar(counts.values, counts.index, ".0f", 330, [palette[n] for n in counts.index]),
-                                width="stretch", key=f"size_{group}", config={"displayModeBar": False})
-            with right, card("Word cloud", "Makin besar katanya, makin khas kata itu bagi clusternya."):
-                for i in range(0, len(counts), 2):
-                    for col, name in zip(st.columns(2), counts.index[i:i + 2]):
-                        with col.container(gap=None):
-                            st.html(f'<div class="cloud-name" title="{name}">{name}</div>')
-                            st.image(clouds[name], width="stretch")
-            with card("Daftar cluster"):
-                rows = [{"Cluster": n, "Ulasan": c, "Porsi": c / len(part) * 100,
-                         "Rating": part.loc[part["nama_cluster"] == n, "score"].mean(),
-                         **(part.loc[part["nama_cluster"] == n, "app"].value_counts(normalize=True).sort_index() * 100),
-                         "Kata kunci": keywords[n]} for n, c in counts.items()]
-                percent = st.column_config.NumberColumn(format="%.1f%%")
-                st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True, height="content", column_config={
-                    "Porsi": st.column_config.ProgressColumn(format="%.1f%%", min_value=0, max_value=100),
-                    "Rating": st.column_config.NumberColumn(format="%.2f"),
-                    **{app: percent for app in part["app"].unique()},
-                    "Kata kunci": st.column_config.ListColumn(width="large")})
-
-            st.subheader("Perbandingan representasi teks", anchor=False)
-            st.caption(f"Titik besar menandai k = {k_chosen}, yaitu k dengan peringkat terbaik pada Silhouette, DBI, dan "
-                       "Calinski–Harabasz untuk semantic embedding. Ruang fitur tiap representasi berbeda, jadi "
-                       "antarrepresentasi hanya porsi cluster terbesar yang dapat dibandingkan langsung.")
+            st.write(note)
+            st.caption("Titik besar menandai konfigurasi yang dipakai model akhir.")
             items = list(METRICS.items())
             for pair in (items[:2], items[2:]):
                 for col, (metric, (title, info)) in zip(st.columns(2), pair):
                     with col, card(title, info):
-                        st.plotly_chart(compare_line(table, metric, k_chosen), width="stretch",
-                                        key=f"{group}_{metric}", config={"displayModeBar": False})
-            with card(f"Nilai pada k = {k_chosen}"):
-                st.dataframe(table.loc[table["k"] == k_chosen, ["Representasi", *METRICS]], width="stretch",
-                             hide_index=True, height="content", column_config={
-                                 "Silhouette": st.column_config.NumberColumn(format="%.3f"),
-                                 "Davies-Bouldin": st.column_config.NumberColumn("DBI", format="%.3f"),
-                                 "Calinski-Harabasz": st.column_config.NumberColumn("Calinski–Harabasz", format="%.1f"),
-                                 "Cluster terbesar (%)": st.column_config.NumberColumn(format="%.1f")})
-            with card("Contoh ulasan"):
-                picked = st.pills("Cluster", list(counts.index), default=counts.index[0], key=f"pick_{group}",
-                                  label_visibility="collapsed")
-                shown = part if picked is None else part[part["nama_cluster"] == picked]
-                st.dataframe(shown[["app", "score", "content"]].head(200), width="stretch", hide_index=True,
-                             height=320, column_config={"app": "Aplikasi", "score": "Rating",
-                                                        "content": st.column_config.TextColumn("Ulasan", width="large")})
+                        st.plotly_chart(metric_line(table, metric, chosen), width="stretch",
+                                        key=f"{number_}_{metric}", config={"displayModeBar": False})
+            with card("Tabel lengkap"):
+                codes = table["Kode"].astype(str)
+                st.dataframe(table.assign(Kode=codes, dipakai=codes == chosen), width="stretch", hide_index=True,
+                             height="content", column_config={
+                                 **METRIC_COLUMNS,
+                                 "dipakai": st.column_config.CheckboxColumn("Model akhir")})
 
 
 page = st.navigation([
     st.Page(page_overview, title="Jelajahi cluster", icon=":material/bubble_chart:", default=True),
-    st.Page(page_sentiment, title="Per sentimen", icon=":material/thumbs_up_down:", url_path="sentimen"),
     st.Page(page_text, title="Uji ulasan", icon=":material/edit_note:", url_path="uji"),
     st.Page(page_eval, title="Hasil evaluasi", icon=":material/monitoring:", url_path="evaluasi"),
 ], position="top")

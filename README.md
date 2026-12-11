@@ -16,13 +16,13 @@ python -m venv .venv
 
 Di macOS/Linux, ganti `.venv\Scripts\python` dengan `.venv/bin/python`.
 
-Fitur: slider jumlah cluster (k = 2 sampai 12) yang langsung memperbarui hasil, uji ulasan, jelajah cluster beserta word cloud, clustering per sentimen, dan hasil evaluasi. Teks masukan sebaiknya berbahasa Inggris.
+Fitur: slider jumlah cluster (k = 2 sampai 12) yang langsung memperbarui hasil, uji ulasan, jelajah cluster beserta word cloud, peta ulasan 3D dengan sumbu rating, dan hasil evaluasi. Teks masukan sebaiknya berbahasa Inggris.
 
 ## Menjalankan ulang eksperimen
 
 Buka `Skenario_Pengujian.ipynb` dan jalankan semua sel (sekitar 5 menit). Model di `models/` dan seluruh tabel serta gambar di `outputs/` akan dibuat ulang. Metrik pada halaman evaluasi (`outputs/metrik_internal.csv`) dibuat dengan `python -m src.internal_metrics`.
 
-Strategi tambahan (halaman Per sentimen) memisahkan ulasan menurut rating, lalu membandingkan TF-IDF + SVD, word embedding, dan semantic embedding [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (lisensi Apache-2.0, disimpan di `models/minilm/`) di tiap kelompok. Untuk menjalankannya ulang:
+Strategi tambahan (tab Per sentimen di halaman Hasil evaluasi) memisahkan ulasan menurut rating, lalu membandingkan TF-IDF + SVD, word embedding, dan semantic embedding [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (lisensi Apache-2.0, disimpan di `models/minilm/`) di tiap kelompok. Untuk menjalankannya ulang:
 
 ```powershell
 .venv\Scripts\python -m pip install onnxruntime==1.32.0 tokenizers==0.23.3

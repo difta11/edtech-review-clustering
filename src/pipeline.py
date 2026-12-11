@@ -15,31 +15,14 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_PATH = ROOT / "educational_app_reviews.csv"
 MODEL_PATH = ROOT / "models" / "cluster_model.joblib"
 
-FINAL = {"variant": "P2", "feature": "F5", "algorithm": "A1", "k": 6}
+FINAL = {"variant": "P2", "feature": "F5", "algorithm": "A1", "k": 3}
 UNASSIGNED = "Tidak dapat dikelompokkan"
 
-# Nama cluster diberikan manual setelah membaca kata kunci dan contoh ulasan.
-# Dikaitkan ke kata penanda, bukan nomor, karena nomor cluster K-Means bersifat arbitrer.
-CLUSTER_NAMES = {
-    "game": "Permainan & kuis seru",
-    "language": "Belajar bahasa",
-    "math": "Bantuan belajar mata pelajaran",
-    "pay": "Keluhan langganan, energi & iklan",
-    "load": "Kendala teknis aplikasi",
-    "education": "Apresiasi edukasi gratis",
-}
 
-
-def name_clusters(top_terms):
-    names = {}
-    for anchor, name in CLUSTER_NAMES.items():
-        ranked = [(terms.index(anchor), c) for c, terms in top_terms.items() if anchor in terms]
-        if not ranked:
-            raise ValueError(f"Kata penanda '{anchor}' tidak ditemukan; periksa ulang nama cluster.")
-        names[min(ranked)[1]] = name
-    if len(names) != len(top_terms):
-        raise ValueError("Nama cluster tidak satu-satu; baca ulang kata kunci lalu beri nama baru.")
-    return names
+def name_clusters(labels, top_terms):
+    """Nama otomatis: C1 untuk cluster terbesar dan seterusnya, diikuti tiga kata kunci teratas."""
+    by_size = np.bincount(labels, minlength=len(top_terms)).argsort()[::-1]
+    return {int(c): f"C{i}: " + ", ".join(top_terms[c][:3]) for i, c in enumerate(by_size, 1)}
 
 
 def train(corpus):
@@ -52,7 +35,7 @@ def train(corpus):
     kmeans = KMeans(FINAL["k"], n_init=10, random_state=RANDOM_STATE).fit(X)
     top_terms = TermScorer(reference).top_terms(kmeans.labels_, top_n=15)
     bundle = {"config": FINAL, "vectorizer": vectorizer, "kmeans": kmeans,
-              "top_terms": top_terms, "names": name_clusters(top_terms)}
+              "top_terms": top_terms, "names": name_clusters(kmeans.labels_, top_terms)}
     return bundle, kmeans.labels_, X
 
 
@@ -71,17 +54,14 @@ def load_model():
 def with_k(bundle, X, scorer, k):
     """Model dengan jumlah cluster lain; preprocessing dan embedding tetap memakai `bundle`.
 
-    X dan scorer berasal dari korpus latih. Cluster diberi nama otomatis dari tiga kata
-    kunci teratas dan diurutkan dari yang terbesar. k model akhir dikembalikan apa adanya.
+    X dan scorer berasal dari korpus latih. k model akhir dikembalikan apa adanya.
     """
     if k == bundle["config"]["k"]:
         return bundle
     kmeans = KMeans(k, n_init=10, random_state=RANDOM_STATE).fit(X)
     top_terms = scorer.top_terms(kmeans.labels_, top_n=15)
-    by_size = np.bincount(kmeans.labels_, minlength=k).argsort()[::-1]
-    names = {c: f"C{i}: " + ", ".join(top_terms[c][:3]) for i, c in enumerate(by_size, 1)}
     return {**bundle, "config": {**bundle["config"], "k": k}, "kmeans": kmeans,
-            "top_terms": top_terms, "names": names}
+            "top_terms": top_terms, "names": name_clusters(kmeans.labels_, top_terms)}
 
 
 def encode(bundle, texts):

@@ -13,20 +13,18 @@ from src.preprocessing import preprocess
 
 OUT = ROOT / "outputs"
 ACCENT = "#5b5bd6"
-# Warna mengikuti nama cluster sehingga tetap sama di semua grafik.
-COLORS = {
-    "Permainan & kuis seru": "#eda100",
-    "Belajar bahasa": "#2a78d6",
-    "Bantuan belajar mata pelajaran": "#1baf7a",
-    "Keluhan langganan, energi & iklan": "#e34948",
-    "Kendala teknis aplikasi": "#4a3aa7",
-    "Apresiasi edukasi gratis": "#008300",
-    UNASSIGNED: "#999999",
-}
-EXTRA_COLORS = ["#e87ba4", "#17b3c4", "#8a5a2b", "#b0488f", "#9bbf30", "#1f3a5f"]
+# Tiga warna pertama untuk cluster model akhir (C1 sampai C3), sisanya untuk cluster tambahan.
+COLORS = ["#e34948", "#1baf7a", "#2a78d6", "#eda100", "#4a3aa7", "#008300",
+          "#e87ba4", "#17b3c4", "#8a5a2b", "#b0488f", "#9bbf30", "#1f3a5f"]
 ALL = "Semua cluster"
+REPRESENTATION_COLORS = {"TF-IDF + SVD": "#8a8a99", "Word embedding": "#eda100", "Semantic embedding": ACCENT}
 K_FINAL, K_MIN, K_MAX = FINAL["k"], 2, 12
-K_BEST = 3      # peringkat terbaik Skenario 4; pembanding di kartu metrik
+METRICS = {
+    "Silhouette": ("Silhouette", "Makin besar makin baik"),
+    "Davies-Bouldin": ("Davies–Bouldin Index (DBI)", "Makin kecil makin baik"),
+    "Calinski-Harabasz": ("Calinski–Harabasz Index", "Makin besar makin baik"),
+    "Cluster terbesar (%)": ("Cluster terbesar (%)", "Di atas 50% berarti data gagal dipisahkan"),
+}
 EXAMPLES = {
     "Belajar bahasa": "This app helps me learn Japanese and Spanish every day, the lessons are short and easy",
     "Langganan": "The new energy system ruined it, I can't finish one lesson without paying for a subscription",
@@ -72,36 +70,43 @@ def encode_cached(texts):
     return encode(get_model(), texts)
 
 
+def draw_clouds(scorer, members, palette, width, height):
+    """Gambar word cloud per cluster; `members` memetakan nama cluster ke nomor baris ulasan."""
+    idf = np.log(1 + scorer.n / scorer.df)
+    images = {}
+    for name, rows in members.items():
+        weight = np.asarray(scorer.B[rows].mean(0)).ravel() * idf if len(rows) else np.zeros(len(idf))
+        top = [i for i in weight.argsort()[::-1][:40] if weight[i] > 0]
+        if top:
+            cloud = WordCloud(width=width, height=height, scale=3, min_font_size=5, background_color="white",
+                              prefer_horizontal=0.9, random_state=42,
+                              color_func=lambda *a, color=palette[name], **kw: color)
+            images[name] = cloud.generate_from_frequencies({scorer.terms[i]: weight[i] for i in top}).to_array()
+    return images
+
+
 @st.cache_data(show_spinner="Membuat word cloud...", max_entries=40)
 def word_clouds(k, apps, width, height):
     """Word cloud tiap cluster dari kata kuncinya (bobot c-TF-IDF) untuk aplikasi yang dipilih."""
     model, scorer = get_model_k(k), get_corpus()[1]
     palette = cluster_colors(model)
     labels, app = model["kmeans"].labels_, read("hasil_clustering.csv")["app"].isin(apps).to_numpy()
-    idf = np.log(1 + scorer.n / scorer.df)
-    images = {}
-    for c, name in model["names"].items():
-        rows = np.flatnonzero((labels == c) & app)
-        weight = np.asarray(scorer.B[rows].mean(0)).ravel() * idf if len(rows) else np.zeros(len(idf))
-        top = [i for i in weight.argsort()[::-1][:40] if weight[i] > 0]
-        if top:
-            cloud = WordCloud(width=width, height=height, scale=3, min_font_size=5, background_color="white", prefer_horizontal=0.9,
-                              random_state=42, color_func=lambda *a, color=palette[name], **kw: color)
-            images[name] = cloud.generate_from_frequencies({scorer.terms[i]: weight[i] for i in top}).to_array()
-    return images
+    members = {name: np.flatnonzero((labels == c) & app) for c, name in model["names"].items()}
+    return draw_clouds(scorer, members, palette, width, height)
 
 
 def cluster_colors(model):
-    """Warna per nama cluster. Tiap cluster mewarisi warna tema k = 6 yang paling mirip,
-    sehingga peta tetap mudah dibandingkan saat k diubah."""
+    """Warna per nama cluster. Cluster yang paling mirip dengan cluster model akhir mewarisi
+    warnanya, sehingga peta tetap mudah dibandingkan saat k diubah."""
     base = get_model()
     unit = lambda m: m["kmeans"].cluster_centers_ / np.linalg.norm(
         m["kmeans"].cluster_centers_, axis=1, keepdims=True)
     rows, cols = linear_sum_assignment(-unit(model) @ unit(base).T)
-    matched = {r: COLORS[base["names"][c]] for r, c in zip(rows, cols)}
-    extra = iter(EXTRA_COLORS)
+    base_colors = dict(zip(base["names"], COLORS))
+    matched = {r: base_colors[c] for r, c in zip(rows, cols)}
+    extra = iter(COLORS[K_FINAL:])
     colors = {name: matched.get(c) or next(extra) for c, name in model["names"].items()}
-    return {**colors, UNASSIGNED: COLORS[UNASSIGNED]}
+    return {**colors, UNASSIGNED: "#999999"}
 
 
 @st.cache_data
@@ -154,13 +159,13 @@ def kpi_cards():
          "Porsi ulasan di cluster terbesar. Di atas 50% berarti data gagal dipisahkan."),
     ]
     for col, (label, name, fmt, kind, better, info) in zip(st.columns(4), cards):
-        value, best = table.loc[k, name], table.loc[K_BEST, name]
+        value, best = table.loc[k, name], table.loc[K_FINAL, name]
         diff = round(value - best, 1 if "%" in name else 3)
-        delta = "pembanding" if k == K_BEST else f"{diff:+.1f}" if "%" in name else f"{diff:+.3f}"
+        delta = "model akhir" if k == K_FINAL else f"{diff:+.1f}" if "%" in name else f"{diff:+.3f}"
         col.metric(label, fmt.format(value), delta, delta_color=better if diff else "off",
                    delta_arrow="auto" if diff else "off", help=info, border=True, height="stretch",
                    chart_data=table[name].round(3).tolist(), chart_type=kind,
-                   delta_description=None if k == K_BEST else f"vs k = {K_BEST}")
+                   delta_description=None if k == K_FINAL else f"vs k = {K_FINAL}")
 
 
 def page_overview():
@@ -315,17 +320,11 @@ def metric_line(table, metric, chosen):
 
 
 def page_eval():
-    metrics = {
-        "Silhouette": ("Silhouette", "Makin besar makin baik"),
-        "Davies-Bouldin": ("Davies–Bouldin Index (DBI)", "Makin kecil makin baik"),
-        "Calinski-Harabasz": ("Calinski–Harabasz Index", "Makin besar makin baik"),
-        "Cluster terbesar (%)": ("Cluster terbesar (%)", "Di atas 50% berarti data gagal dipisahkan"),
-    }
     scenarios = {
         "Preprocessing": (1, FINAL["variant"], "P4 unggul di Silhouette, DBI, dan Calinski–Harabasz di antara varian yang lolos batas 50%. Model akhir memakai P2, yang dipilih berdasarkan koherensi kata kunci (NPMI)."),
         "Ekstraksi fitur": (2, FINAL["feature"], "Word embedding (F5) paling merata dan Calinski–Harabasz-nya tertinggi. Ruang fitur tiap metode berbeda, jadi hanya porsi cluster terbesar yang dapat dibandingkan langsung."),
         "Algoritma": (3, FINAL["algorithm"], "K-Means (A1) terbaik pada keempat metrik."),
-        "Jumlah cluster": (4, str(K_FINAL), "Di antara k yang lolos batas 50%, k = 3 unggul di Silhouette dan Calinski–Harabasz, sedangkan k = 4 unggul di DBI. Model akhir memakai k = 6 agar keluhan teknis dan keluhan langganan terpisah."),
+        "Jumlah cluster": (4, str(K_FINAL), "Di antara k yang lolos batas 50%, k = 3 unggul di Silhouette dan Calinski–Harabasz, jadi model akhir memakai k = 3. DBI terbaik ada di k = 4."),
     }
     data = read("metrik_internal.csv")
     # on_change membuat hanya tab yang terbuka yang digambar.
@@ -336,7 +335,7 @@ def page_eval():
         with tab:
             st.write(note)
             st.caption("Titik besar menandai konfigurasi yang dipakai model akhir.")
-            items = list(metrics.items())
+            items = list(METRICS.items())
             for pair in (items[:2], items[2:]):
                 for col, (metric, (title, info)) in zip(st.columns(2), pair):
                     with col, card(title, info):
@@ -353,8 +352,105 @@ def page_eval():
                                  "dipakai": st.column_config.CheckboxColumn("Model akhir")})
 
 
+@st.cache_data(show_spinner="Menyiapkan kelompok rating...")
+def sentiment_group(group):
+    """Ulasan satu kelompok rating beserta kata kunci dan word cloud tiap clusternya."""
+    part = read("hasil_clustering.csv").drop(columns="nama_cluster").merge(
+        read("strategi_rating_cluster.csv"), on="reviewId").query("kelompok == @group").reset_index(drop=True)
+    scorer = TermScorer([preprocess(t, "P5") for t in part["content"]])
+    order = sorted(part["nama_cluster"].unique())
+    labels = part["nama_cluster"].map({n: i for i, n in enumerate(order)})
+    keywords = {order[c]: t for c, t in scorer.top_terms(labels).items()}
+    palette = dict(zip(order, COLORS))
+    members = {n: np.flatnonzero(part["nama_cluster"] == n) for n in order}
+    return part, keywords, palette, draw_clouds(scorer, members, palette, 220, 130)
+
+
+def compare_line(table, metric, k_chosen):
+    """Satu metrik untuk tiga representasi; titik besar menandai k terpilih."""
+    fmt = ".1f" if metric in ("Cluster terbesar (%)", "Calinski-Harabasz") else ".3f"
+    fig = go.Figure()
+    for name, color in REPRESENTATION_COLORS.items():
+        part = table[table["Representasi"] == name]
+        fig.add_scatter(x=part["k"], y=part[metric], name=name, mode="lines+markers", line=dict(color=color, width=2),
+                        marker=dict(size=[14 if v == k_chosen else 7 for v in part["k"]], color=color, opacity=1,
+                                    line=dict(color="white", width=1)),
+                        hovertemplate=name + ", k = %{x}: %{y:" + fmt + "}<extra></extra>")
+    if "%" in metric:
+        fig.add_hline(y=50, line_dash="dot", line_color="#8a8a99", annotation_text="batas 50%",
+                      annotation_position="top right")
+    fig.update_layout(height=270, margin=dict(l=0, r=8, t=8, b=0), yaxis=dict(gridcolor="#ececf2"),
+                      xaxis=dict(showgrid=False, dtick=1, title="Jumlah cluster (k)"),
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0))
+    return fig
+
+
+def page_sentiment():
+    st.write("Ulasan dipisah dulu menurut rating, lalu tiap kelompok dikelompokkan lagi dengan K-Means. "
+             "Cluster akhirnya memakai semantic embedding (all-MiniLM-L6-v2), yang dibandingkan dengan "
+             "TF-IDF + SVD dan word embedding.")
+    groups = {"Negatif": "rating 1–2", "Netral": "rating 3", "Positif": "rating 4–5"}
+    data = read("strategi_rating_metrik.csv")
+    tabs = st.tabs([f"{g} ({info})" for g, info in groups.items()], on_change="rerun")
+    for tab, group in zip(tabs, groups):
+        if not tab.open:
+            continue
+        table = data[data["Kelompok"] == group]
+        k_chosen = int(table.loc[table["k terpilih"], "k"].iloc[0])
+        part, keywords, palette, clouds = sentiment_group(group)
+        counts = part["nama_cluster"].value_counts()
+        with tab:
+            left, right = st.columns(2)
+            with left, card("Ukuran cluster", f"{number(len(part))} ulasan, k = {k_chosen}"):
+                st.plotly_chart(bar(counts.values, counts.index, ".0f", 330, [palette[n] for n in counts.index]),
+                                width="stretch", key=f"size_{group}", config={"displayModeBar": False})
+            with right, card("Word cloud", "Makin besar katanya, makin khas kata itu bagi clusternya."):
+                for i in range(0, len(counts), 2):
+                    for col, name in zip(st.columns(2), counts.index[i:i + 2]):
+                        with col.container(gap=None):
+                            st.html(f'<div class="cloud-name" title="{name}">{name}</div>')
+                            st.image(clouds[name], width="stretch")
+            with card("Daftar cluster"):
+                rows = [{"Cluster": n, "Ulasan": c, "Porsi": c / len(part) * 100,
+                         "Rating": part.loc[part["nama_cluster"] == n, "score"].mean(),
+                         **(part.loc[part["nama_cluster"] == n, "app"].value_counts(normalize=True).sort_index() * 100),
+                         "Kata kunci": keywords[n]} for n, c in counts.items()]
+                percent = st.column_config.NumberColumn(format="%.1f%%")
+                st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True, height="content", column_config={
+                    "Porsi": st.column_config.ProgressColumn(format="%.1f%%", min_value=0, max_value=100),
+                    "Rating": st.column_config.NumberColumn(format="%.2f"),
+                    **{app: percent for app in part["app"].unique()},
+                    "Kata kunci": st.column_config.ListColumn(width="large")})
+
+            st.subheader("Perbandingan representasi teks", anchor=False)
+            st.caption(f"Titik besar menandai k = {k_chosen}, yaitu k dengan peringkat terbaik pada Silhouette, DBI, dan "
+                       "Calinski–Harabasz untuk semantic embedding. Ruang fitur tiap representasi berbeda, jadi "
+                       "antarrepresentasi hanya porsi cluster terbesar yang dapat dibandingkan langsung.")
+            items = list(METRICS.items())
+            for pair in (items[:2], items[2:]):
+                for col, (metric, (title, info)) in zip(st.columns(2), pair):
+                    with col, card(title, info):
+                        st.plotly_chart(compare_line(table, metric, k_chosen), width="stretch",
+                                        key=f"{group}_{metric}", config={"displayModeBar": False})
+            with card(f"Nilai pada k = {k_chosen}"):
+                st.dataframe(table.loc[table["k"] == k_chosen, ["Representasi", *METRICS]], width="stretch",
+                             hide_index=True, height="content", column_config={
+                                 "Silhouette": st.column_config.NumberColumn(format="%.3f"),
+                                 "Davies-Bouldin": st.column_config.NumberColumn("DBI", format="%.3f"),
+                                 "Calinski-Harabasz": st.column_config.NumberColumn("Calinski–Harabasz", format="%.1f"),
+                                 "Cluster terbesar (%)": st.column_config.NumberColumn(format="%.1f")})
+            with card("Contoh ulasan"):
+                picked = st.pills("Cluster", list(counts.index), default=counts.index[0], key=f"pick_{group}",
+                                  label_visibility="collapsed")
+                shown = part if picked is None else part[part["nama_cluster"] == picked]
+                st.dataframe(shown[["app", "score", "content"]].head(200), width="stretch", hide_index=True,
+                             height=320, column_config={"app": "Aplikasi", "score": "Rating",
+                                                        "content": st.column_config.TextColumn("Ulasan", width="large")})
+
+
 page = st.navigation([
     st.Page(page_overview, title="Jelajahi cluster", icon=":material/bubble_chart:", default=True),
+    st.Page(page_sentiment, title="Per sentimen", icon=":material/thumbs_up_down:", url_path="sentimen"),
     st.Page(page_text, title="Uji ulasan", icon=":material/edit_note:", url_path="uji"),
     st.Page(page_eval, title="Hasil evaluasi", icon=":material/monitoring:", url_path="evaluasi"),
 ], position="top")

@@ -16,11 +16,11 @@ python -m venv .venv
 
 Di macOS/Linux, ganti `.venv\Scripts\python` dengan `.venv/bin/python`.
 
-Fitur: slider jumlah cluster (k = 2 sampai 12) yang langsung memperbarui semua tab, uji satu ulasan, unggah CSV/XLSX/TXT, jelajah cluster, dan hasil evaluasi. Teks masukan sebaiknya berbahasa Inggris.
+Fitur: slider jumlah cluster (k = 2 sampai 12) yang langsung memperbarui hasil, uji ulasan, jelajah cluster beserta word cloud, dan hasil evaluasi. Teks masukan sebaiknya berbahasa Inggris.
 
 ## Menjalankan ulang eksperimen
 
-Buka `Skenario_Pengujian.ipynb` dan jalankan semua sel (sekitar 5 menit). Model di `models/` dan seluruh tabel serta gambar di `outputs/` akan dibuat ulang.
+Buka `Skenario_Pengujian.ipynb` dan jalankan semua sel (sekitar 5 menit). Model di `models/` dan seluruh tabel serta gambar di `outputs/` akan dibuat ulang. Metrik pada halaman evaluasi (`outputs/metrik_internal.csv`) dibuat dengan `python -m src.internal_metrics`.
 
 ## Struktur dan pembagian tugas
 
